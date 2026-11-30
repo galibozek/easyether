@@ -227,13 +227,13 @@ impl Backend {
 
         let (open_id, exit_id) = (open.id().clone(), exit.id().clone());
         let (tx2, ctx2) = (tx.clone(), ctx.clone());
-        MenuEvent::set_event_handler(Some(move |ev: MenuEvent| {
+        MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |ev: MenuEvent| {
             if ev.id == open_id {
                 send(&tx2, &ctx2, TrayCmd::Open);
             } else if ev.id == exit_id {
                 send(&tx2, &ctx2, TrayCmd::Exit);
             }
-        }));
+        })));
         TrayIconEvent::set_event_handler(Some(move |ev: TrayIconEvent| {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
