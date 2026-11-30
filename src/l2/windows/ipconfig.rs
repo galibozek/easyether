@@ -191,7 +191,7 @@ fn set_metric(luid: NET_LUID_LH, family: u16, metric: u32, log: &Logger) -> Opti
     if family == AF_INET {
         row.SitePrefixLength = 0;
     }
-    row.UseAutomaticMetric = false;
+    row.UseAutomaticMetric = 0;
     row.Metric = metric;
     // SAFETY: `row` was filled by GetIpInterfaceEntry and only adjusted above.
     let r = unsafe { ffi::SetIpInterfaceEntry(&mut row) };
@@ -210,7 +210,7 @@ fn set_metric(luid: NET_LUID_LH, family: u16, metric: u32, log: &Logger) -> Opti
     }
     // Separate call: older Windows versions reject the field, and the metric must not depend
     // on it.
-    row.DisableDefaultRoutes = true;
+    row.DisableDefaultRoutes = 1;
     // SAFETY: as above.
     let _ = unsafe { ffi::SetIpInterfaceEntry(&mut row) };
     Some(true)
