@@ -8,7 +8,7 @@ license = "GPL-3.0-or-later"
 [dependencies]
 # GUI: egui with the OpenGL (glow) renderer – small and portable, no wgpu/DirectX stack.
 # Linux is Wayland-only; no accesskit (its winit integration would pull the X11 backend back in).
-eframe = { version = "0.37", default-features = false, features = [
+eframe = { version = "0.38", default-features = false, features = [
     "clipboard", "default_fonts", "glow", "wayland",
 ] }
 # Networking and security
