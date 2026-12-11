@@ -41,6 +41,9 @@ pub fn is_fatal_handshake_error(e: &io::Error) -> bool {
     }
 }
 
+// The ring provider is deprecated for lacking post-quantum key exchange; it stays because
+// aws-lc-rs needs a C toolchain that complicates the windows-gnu cross builds.
+#[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
