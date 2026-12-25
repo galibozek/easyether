@@ -41,6 +41,7 @@ pub fn acquire() -> io::Result<Option<Lock>> {
 #[cfg(unix)]
 pub fn acquire() -> io::Result<Option<Lock>> {
     use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
     // Per user: the runtime dir ($XDG_RUNTIME_DIR) where there is one, else the temp dir.
     let path = directories::ProjectDirs::from("", "", "EasyEther")
         .and_then(|d| d.runtime_dir().map(|p| p.join("gui.lock")))
@@ -54,6 +55,8 @@ pub fn acquire() -> io::Result<Option<Lock>> {
         .write(true)
         .create(true)
         .truncate(false)
+        // The temp dir is shared: never follow a link another user put where our file goes.
+        .custom_flags(libc::O_NOFOLLOW)
         .open(&path)?;
     // SAFETY: plain flock(2) on our own open descriptor; the lock goes with the file.
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {

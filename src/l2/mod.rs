@@ -15,6 +15,8 @@ use crate::log::Logger;
 pub mod exchange;
 #[cfg(any(windows, test))]
 pub mod fwrule;
+#[cfg(any(windows, test))]
+pub mod routes;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -224,13 +226,29 @@ pub fn open_client(mac: [u8; 6], log: &Logger) -> io::Result<ResilientPort> {
 /// Makes the client's virtual adapter lose against every local network when routes compete
 /// (Windows: interface metric 9000, default routes ignored where supported), so a gateway or
 /// route handed out by a DHCP server on the shared network cannot pull this computer's own
-/// traffic, the tunnel's connection included, into the tunnel. Linux does the same through
-/// its dhcpcd options. Best effort; logs what it could not do.
+/// traffic, the tunnel's connection included, into the tunnel; IPv6 router discovery is turned
+/// off on it too. Linux does the same through its dhcpcd options and when it creates the TAP
+/// device. Best effort; logs what it could not do. See also `guard_routes`.
 pub fn prefer_local_networks(log: &Logger) {
     #[cfg(windows)]
     windows::prefer_local_networks(log);
     #[cfg(not(windows))]
     let _ = log;
+}
+
+/// Windows: keeps routes from the remote network off the client's virtual adapter for as long
+/// as the returned guard lives. A route to a more specific prefix wins whatever the adapter's
+/// metric (`prefer_local_networks`), and Windows' DHCP client takes such routes from the DHCP
+/// server (see `routes::is_foreign`), so they are removed as they appear. Nothing to do on
+/// Linux, where they are never accepted.
+pub fn guard_routes(log: &Logger) -> Box<dyn Send> {
+    #[cfg(windows)]
+    return windows::guard_routes(log);
+    #[cfg(not(windows))]
+    {
+        let _ = log;
+        Box::new(())
+    }
 }
 
 /// Optional static IPv4 on the client's virtual adapter. Dropping the guard removes it.
@@ -355,12 +373,16 @@ pub fn run_privileged_helper() -> i32 {
     linux::helper::run()
 }
 
-/// Platform preparation before listening on `port` (Windows: firewall rule).
-pub fn prepare_listen(port: u16, log: &Logger) {
+/// Platform preparation before listening on `port` (Windows: firewall rule), undone when the
+/// returned guard is dropped.
+pub fn prepare_listen(port: u16, log: &Logger) -> Box<dyn Send> {
     #[cfg(windows)]
-    windows::firewall::allow_inbound(port, log);
+    return Box::new(windows::firewall::allow_inbound(port, log));
     #[cfg(not(windows))]
-    let _ = (port, log);
+    {
+        let _ = (port, log);
+        Box::new(())
+    }
 }
 
 /// Name of the client's virtual adapter as the OS shows it.

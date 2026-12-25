@@ -64,8 +64,8 @@ fn config_socket() -> io::Result<OwnedFd> {
     owned(unsafe { libc::socket(libc::AF_INET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0) })
 }
 
-/// The privileged part (needs root / CAP_NET_ADMIN): creates TAP device `name`, sets its MAC
-/// and brings it up. The returned descriptor can then be used by an unprivileged process; the
+/// The privileged part (needs root / CAP_NET_ADMIN): creates TAP device `name`, sets its MAC,
+/// turns off IPv6 router advertisements on it and brings it up. The returned descriptor can then be used by an unprivileged process; the
 /// device disappears when it is closed.
 pub fn open_tap(name: &str, mac: [u8; 6]) -> io::Result<OwnedFd> {
     // SAFETY: plain open(2) call with a static path.
@@ -80,6 +80,8 @@ pub fn open_tap(name: &str, mac: [u8; 6]) -> io::Result<OwnedFd> {
     let mut ifr = IfReq::new(name);
     ifr.set_flags(IFF_TAP | IFF_NO_PI);
     ioctl(&fd, TUNSETIFF, &mut ifr).map_err(permission_hint)?;
+    // Before the device comes up, so no router advertisement is processed in between.
+    ignore_router_advertisements(name)?;
 
     let sock = config_socket()?;
     let mut ifr = IfReq::new(name);
@@ -92,6 +94,27 @@ pub fn open_tap(name: &str, mac: [u8; 6]) -> io::Result<OwnedFd> {
     ifr.set_flags(ifr.flags() | libc::IFF_UP as i16);
     ioctl(&sock, libc::SIOCSIFFLAGS as _, &mut ifr).map_err(permission_hint)?;
     Ok(fd)
+}
+
+/// Makes the kernel ignore IPv6 router advertisements on `name` (privileged). By default it
+/// accepts them on a new device like on any other: a router advertisement from the tunnelled
+/// network would then give this computer a default IPv6 route into the tunnel (the only one
+/// where the local network has no IPv6) or on-link routes for prefixes of the sender's
+/// choice, which win over local routes as the more specific ones. That is the IPv6 side of
+/// what the dhcpcd options keep out for IPv4 (see dhcp.rs). Link-local IPv6 keeps working.
+fn ignore_router_advertisements(name: &str) -> io::Result<()> {
+    match std::fs::write(format!("/proc/sys/net/ipv6/conf/{name}/accept_ra"), "0") {
+        // No IPv6 in this kernel (or disabled at boot): nothing to accept them.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io::Error::new(
+            e.kind(),
+            format!(
+                "cannot turn off IPv6 router advertisements on '{name}': {}",
+                permission_hint(e)
+            ),
+        )),
+        Ok(()) => Ok(()),
+    }
 }
 
 /// Creates TAP `BRIDGE_PORT` and adds it as a port of the Linux bridge `bridge` (privileged).

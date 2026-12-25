@@ -29,11 +29,14 @@ pub fn drivers_dir() -> PathBuf {
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
         .unwrap_or_default();
     let dir = exe_dir.join("drivers");
-    if dir.exists() {
-        dir
-    } else {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("drivers")
+    // `cargo run` from the source tree, debug builds only: a release build must never install
+    // drivers from the build machine's path, which on the user's computer is a folder anyone
+    // may be able to create.
+    #[cfg(debug_assertions)]
+    if !dir.exists() {
+        return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("drivers");
     }
+    dir
 }
 
 /// Driver architecture matching this build ("x64" or "x86"); file names use it.
@@ -52,10 +55,21 @@ fn check_arch() -> io::Result<()> {
 }
 
 /// Full path of a Windows tool. We run elevated from a user-writable folder, so never let
-/// the process search that folder or PATH for `netcfg.exe` & co.
+/// the process search that folder or PATH for `netcfg.exe` & co. The system directory is
+/// asked from Windows, not taken from the environment (`SystemRoot`), which whoever started
+/// the program controls.
 pub fn system_tool(name: &str) -> PathBuf {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    PathBuf::from(root).join("System32").join(name)
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buf = [0u16; 261];
+    // SAFETY: the buffer holds `buf.len()` UTF-16 units.
+    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    let dir = if n > 0 && n < buf.len() {
+        PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]))
+    } else {
+        PathBuf::from(r"C:\Windows\System32")
+    };
+    dir.join(name)
 }
 
 /// A console tool started from this (windowless) program would otherwise flash its own

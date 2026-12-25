@@ -2,10 +2,12 @@
 //! guard is dropped (on disconnect), or reporting the address Windows' DHCP assigned.
 
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use windows_sys::Win32::NetworkManagement::Ndis::NET_LUID_LH;
-use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, IpDadStatePreferred};
+use windows_sys::Win32::Networking::WinSock::{
+    AF_INET, AF_INET6, AF_UNSPEC, IpDadStatePreferred, RouterDiscoveryDisabled, SOCKADDR_INET,
+};
 
 use super::ffi::{self, MIB_IPINTERFACE_ROW, MIB_UNICASTIPADDRESS_ROW};
 use super::{CLIENT_ADAPTER_NAME, NEO_HWID, reg};
@@ -142,7 +144,10 @@ fn current_ipv4(luid: u64) -> Vec<Ipv4Addr> {
 /// can win against Wi-Fi, and then even the tunnel's own connection to the server would be
 /// sent into the tunnel and the client could not reconnect. A fixed high metric makes every
 /// local route win; where Windows supports it, default routes on the adapter are also ignored
-/// outright. Applied on every connect and after the adapter was reopened, since a restarted
+/// outright. Router discovery is turned off as well, so router advertisements bring no IPv6
+/// routes or addresses at all (link-local IPv6 keeps working). None of this stops a route to
+/// a more specific prefix, which wins whatever the metric: see `RouteGuard`. Applied on every
+/// connect and after the adapter was reopened, since a restarted
 /// adapter loses it. Best effort.
 pub fn prefer_local_networks(log: &Logger) {
     let luid = match neo_luid() {
@@ -208,12 +213,160 @@ fn set_metric(luid: NET_LUID_LH, family: u16, metric: u32, log: &Logger) -> Opti
         }
         return Some(false);
     }
-    // Separate call: older Windows versions reject the field, and the metric must not depend
-    // on it.
+    // Separate calls: the metric must not depend on these, nor one of them on the other
+    // (older Windows versions reject DisableDefaultRoutes).
+    row.RouterDiscoveryBehavior = RouterDiscoveryDisabled;
+    // SAFETY: as above.
+    let r = unsafe { ffi::SetIpInterfaceEntry(&mut row) };
+    if r != 0 && family == AF_INET6 {
+        log.warn(format!(
+            "Could not turn off IPv6 router discovery on '{CLIENT_ADAPTER_NAME}' ({}): a router advertisement from the remote network may add IPv6 routes.",
+            io::Error::from_raw_os_error(r as i32)
+        ));
+    }
     row.DisableDefaultRoutes = 1;
     // SAFETY: as above.
     let _ = unsafe { ffi::SetIpInterfaceEntry(&mut row) };
     Some(true)
+}
+
+/// The address in a `SOCKADDR_INET`; `None` for a family that is neither IPv4 nor IPv6.
+fn inet_addr(a: &SOCKADDR_INET) -> Option<IpAddr> {
+    // SAFETY: every variant starts with the family, which says which one is valid; both
+    // address variants are plain bytes.
+    unsafe {
+        match a.si_family {
+            AF_INET => Some(Ipv4Addr::from(a.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes()).into()),
+            AF_INET6 => Some(Ipv6Addr::from(a.Ipv6.sin6_addr.u.Byte).into()),
+            _ => None,
+        }
+    }
+}
+
+/// How often the routes are checked even without a change notification.
+const ROUTE_SWEEP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Removes routes the remote network puts on the Neo adapter (`routes::is_foreign`) for as
+/// long as it lives: at once when Windows reports a route change, and every `ROUTE_SWEEP` in
+/// case a notification is missed or could not be registered.
+pub struct RouteGuard {
+    /// From NotifyRouteChange2; null when registering failed.
+    notification: ffi::HANDLE,
+    /// The callback's context: a sender that wakes the sweeping thread.
+    wake: *mut std::sync::mpsc::Sender<()>,
+    /// Dropping it (after `wake`) ends the sweeping thread.
+    _stop: std::sync::mpsc::Sender<()>,
+}
+
+// SAFETY: the handle may be used from any thread, and `wake` is only freed, once, in `drop`.
+unsafe impl Send for RouteGuard {}
+
+/// Called by Windows on one of its own threads for every route change.
+unsafe extern "system" fn on_route_change(
+    context: *const core::ffi::c_void,
+    _row: *const ffi::MIB_IPFORWARD_ROW2,
+    _kind: ffi::MIB_NOTIFICATION_TYPE,
+) {
+    // SAFETY: the context is the sender `RouteGuard` owns; it is freed only after the
+    // notification was cancelled, which waits for running callbacks.
+    let wake = unsafe { &*context.cast::<std::sync::mpsc::Sender<()>>() };
+    let _ = wake.send(());
+}
+
+impl RouteGuard {
+    pub fn start(log: &Logger) -> RouteGuard {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let wake = Box::into_raw(Box::new(tx.clone()));
+        let mut notification: ffi::HANDLE = std::ptr::null_mut();
+        // SAFETY: the callback and its context stay valid until `drop` cancels the notification.
+        let r = unsafe { ffi::NotifyRouteChange2(AF_UNSPEC, Some(on_route_change), wake.cast(), 0, &mut notification) };
+        if r != 0 {
+            // The periodic sweep still does the work, just not at once.
+            notification = std::ptr::null_mut();
+        }
+        let log = log.clone();
+        std::thread::spawn(move || {
+            use std::sync::mpsc::RecvTimeoutError::Disconnected;
+            let mut luid = None;
+            let mut reported = std::collections::HashSet::new();
+            loop {
+                sweep_routes(&mut luid, &mut reported, &log);
+                if rx.recv_timeout(ROUTE_SWEEP) == Err(Disconnected) {
+                    return;
+                }
+                // Several changes at once (and the ones our own removals cause): one sweep.
+                while rx.try_recv().is_ok() {}
+            }
+        });
+        RouteGuard {
+            notification,
+            wake,
+            _stop: tx,
+        }
+    }
+}
+
+impl Drop for RouteGuard {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from NotifyRouteChange2 and is cancelled once; that waits
+        // for callbacks still running, so nothing uses `wake` when it is freed.
+        unsafe {
+            if !self.notification.is_null() {
+                ffi::CancelMibChangeNotify2(self.notification);
+            }
+            drop(Box::from_raw(self.wake));
+        }
+    }
+}
+
+/// One pass over the routing table: removes the foreign routes on the Neo adapter. `luid` is
+/// the adapter's, looked up once; `reported` holds the routes already logged, as a DHCP
+/// server hands the same ones out again at every lease renewal.
+fn sweep_routes(luid: &mut Option<u64>, reported: &mut std::collections::HashSet<String>, log: &Logger) {
+    if luid.is_none() {
+        // SAFETY: Value covers the whole union.
+        *luid = neo_luid().ok().map(|l| unsafe { l.Value });
+    }
+    let Some(luid) = *luid else { return };
+    let mut table: *mut ffi::MIB_IPFORWARD_TABLE2 = std::ptr::null_mut();
+    // SAFETY: on success the table is allocated by IP Helper and freed below.
+    if unsafe { ffi::GetIpForwardTable2(AF_UNSPEC, &mut table) } != 0 {
+        return;
+    }
+    // SAFETY: the table holds NumEntries rows and lives until FreeMibTable below.
+    let rows = unsafe { std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize) };
+    for row in rows {
+        // SAFETY: NET_LUID_LH is a plain 64-bit union; reading it as its Value is always valid.
+        if unsafe { row.InterfaceLuid.Value } != luid {
+            continue;
+        }
+        let Some(destination) = inet_addr(&row.DestinationPrefix.Prefix) else {
+            continue;
+        };
+        let prefix = row.DestinationPrefix.PrefixLength;
+        let gateway = inet_addr(&row.NextHop).filter(|a| !a.is_unspecified());
+        if !crate::l2::routes::is_foreign(destination, prefix, gateway.is_some()) {
+            continue;
+        }
+        // SAFETY: a row of the table just read.
+        let r = unsafe { ffi::DeleteIpForwardEntry2(row) };
+        let via = gateway.map_or_else(|| "on-link".to_string(), |g| format!("via {g}"));
+        let route = format!("{destination}/{prefix} {via}");
+        if r != 0 {
+            if reported.insert(format!("{route} failed")) {
+                log.warn(format!(
+                    "Could not remove the route {route} that the remote network set on '{CLIENT_ADAPTER_NAME}' ({}): this computer's traffic to it goes into the tunnel.",
+                    io::Error::from_raw_os_error(r as i32)
+                ));
+            }
+        } else if reported.insert(route.clone()) {
+            log.warn(format!(
+                "Removed the route {route} that the remote network set on '{CLIENT_ADAPTER_NAME}': it would send this computer's own traffic into the tunnel."
+            ));
+        }
+    }
+    // SAFETY: allocated by GetIpForwardTable2.
+    unsafe { ffi::FreeMibTable(table.cast()) };
 }
 
 /// Windows runs DHCP (with the 169.254.x.x fallback) on the adapter by itself; only report

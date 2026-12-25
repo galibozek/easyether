@@ -199,11 +199,13 @@ impl Device {
         match self {
             Device::Share { id, name } => Ok(OpenDevice {
                 virt: None,
+                _routes: None,
                 port: Arc::new(l2::open_server(id, name, log)?),
             }),
             Device::Virtual { mac, static_ipv4 } => {
                 let port = Arc::new(l2::open_client(*mac, log)?);
                 l2::prefer_local_networks(log);
+                let routes = l2::guard_routes(log);
                 let ip = VirtualIp {
                     guard: Arc::default(),
                     configured: Arc::default(),
@@ -227,6 +229,7 @@ impl Device {
                 });
                 Ok(OpenDevice {
                     virt: Some(VirtualSetup(ip)),
+                    _routes: Some(routes),
                     port,
                 })
             }
@@ -238,6 +241,8 @@ impl Device {
 /// configuration is removed while the adapter still exists.
 struct OpenDevice {
     virt: Option<VirtualSetup>,
+    /// Keeps the remote network's routes off the virtual adapter (see `l2::guard_routes`).
+    _routes: Option<Box<dyn Send>>,
     port: Arc<ResilientPort>,
 }
 
@@ -943,7 +948,8 @@ fn server_main(
     // its local address, so the tunnel's priority cannot take it over.
     let device = cfg.device.open(log, false, true)?;
     let identity = ServerIdentity::generate()?;
-    l2::prepare_listen(cfg.port, log);
+    // Held until listening ends (Windows: the firewall rule goes with it).
+    let _listening = l2::prepare_listen(cfg.port, log);
     let listener = listen_dual_stack(cfg.port)
         .map_err(|e| io::Error::new(e.kind(), format!("cannot listen on TCP port {}: {e}", cfg.port)))?;
     if cfg.secure {
