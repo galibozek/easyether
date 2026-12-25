@@ -80,6 +80,8 @@ pub fn open_tap(name: &str, mac: [u8; 6]) -> io::Result<OwnedFd> {
     let mut ifr = IfReq::new(name);
     ifr.set_flags(IFF_TAP | IFF_NO_PI);
     ioctl(&fd, TUNSETIFF, &mut ifr).map_err(permission_hint)?;
+    // Before the device comes up, so no router advertisement is processed in between.
+    ignore_router_advertisements(name)?;
 
     let sock = config_socket()?;
     let mut ifr = IfReq::new(name);
@@ -92,6 +94,24 @@ pub fn open_tap(name: &str, mac: [u8; 6]) -> io::Result<OwnedFd> {
     ifr.set_flags(ifr.flags() | libc::IFF_UP as i16);
     ioctl(&sock, libc::SIOCSIFFLAGS as _, &mut ifr).map_err(permission_hint)?;
     Ok(fd)
+}
+
+/// Makes the kernel ignore IPv6 router advertisements on `name`: one from the tunnelled
+/// network could otherwise add IPv6 routes that pull this computer's traffic into the tunnel
+/// (the IPv6 side of what the dhcpcd options keep out, see dhcp.rs).
+fn ignore_router_advertisements(name: &str) -> io::Result<()> {
+    match std::fs::write(format!("/proc/sys/net/ipv6/conf/{name}/accept_ra"), "0") {
+        // No IPv6 in this kernel.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io::Error::new(
+            e.kind(),
+            format!(
+                "cannot turn off IPv6 router advertisements on '{name}': {}",
+                permission_hint(e)
+            ),
+        )),
+        Ok(()) => Ok(()),
+    }
 }
 
 /// Creates TAP `BRIDGE_PORT` and adds it as a port of the Linux bridge `bridge` (privileged).

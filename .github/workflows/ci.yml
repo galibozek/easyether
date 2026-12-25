@@ -26,6 +26,8 @@ jobs:
           components: clippy, rustfmt
           target: x86_64-pc-windows-gnu, i686-pc-windows-gnu
           mingw: "true"
+      - name: Bundled drivers unchanged
+        run: cd drivers && sha256sum --check --strict SHA256SUMS
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -36,3 +38,13 @@ jobs:
         run: |
           cargo build --locked --target x86_64-pc-windows-gnu
           cargo build --locked --target i686-pc-windows-gnu
+
+  # A job of its own, so a new advisory does not show as a failed build.
+  audit:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      - name: Audit
+        run: cargo audit

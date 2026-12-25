@@ -2,7 +2,7 @@
 //! connections. We run as administrator, so we add a rule for our own executable, then check
 //! the firewall's configuration for the cases where that rule exists but does not help: a block
 //! rule (block wins over allow), a profile set to block all incoming connections, or group
-//! policy ignoring local rules. The block rule Windows leaves behind when "Cancel" was clicked
+//! policy ignoring local rules. The rule is removed again when listening ends. The block rule Windows leaves behind when "Cancel" was clicked
 //! in its firewall prompt for our program is removed; other block rules are only reported.
 
 use std::io;
@@ -26,16 +26,25 @@ const PROFILES: [(&str, &str, &str); 3] = [
     ("Public", "PublicProfile", "PublicProfile"),
 ];
 
+/// Removes the inbound rule when dropped.
+pub struct InboundRule;
+
+impl Drop for InboundRule {
+    fn drop(&mut self) {
+        let _ = delete_rule();
+    }
+}
+
 /// Makes sure an inbound TCP rule for this executable and `port` exists (replacing an older one)
-/// and logs whether clients can actually get through.
-pub fn allow_inbound(port: u16, log: &Logger) {
+/// and logs whether clients can actually get through. `None` when it could not be added.
+pub fn allow_inbound(port: u16, log: &Logger) -> Option<InboundRule> {
     let exe = match std::env::current_exe() {
         Ok(p) => p,
         Err(e) => {
             log.warn(format!(
                 "Could not add a Windows Firewall rule ({e}); clients may be unable to connect."
             ));
-            return;
+            return None;
         }
     };
     if let Err(e) = add_rule(port, &exe) {
@@ -43,17 +52,22 @@ pub fn allow_inbound(port: u16, log: &Logger) {
             "Could not add a Windows Firewall rule ({e}); clients may be unable to connect. \
              If another firewall product is installed, allow TCP port {port} there."
         ));
-        return;
+        return None;
     }
     check(port, &exe, log);
+    Some(InboundRule)
+}
+
+fn delete_rule() -> io::Result<()> {
+    run(
+        "netsh.exe",
+        &["advfirewall", "firewall", "delete", "rule", &format!("name={RULE}")],
+    )
 }
 
 fn add_rule(port: u16, exe: &Path) -> io::Result<()> {
     let program = format!("program={}", exe.display());
-    let _ = run(
-        "netsh.exe",
-        &["advfirewall", "firewall", "delete", "rule", &format!("name={RULE}")],
-    );
+    let _ = delete_rule();
     run(
         "netsh.exe",
         &[

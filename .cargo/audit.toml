@@ -1,0 +1,9 @@
+# cargo-audit configuration (the `audit` job in .github/workflows/ci.yml).
+
+[advisories]
+ignore = [
+    # curve25519-dalek 4.1.3 (through spake2 0.4.0): wrong results in the AVX-512 backend.
+    # That backend only exists in builds made with a nightly compiler; ours use stable.
+    # The fix is in 5.1.0, which no stable spake2 release uses yet: remove this entry then.
+    "RUSTSEC-2026-0620",
+]

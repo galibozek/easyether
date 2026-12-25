@@ -71,6 +71,10 @@ pub fn prefer_local_networks(log: &Logger) {
     ipconfig::prefer_local_networks(log);
 }
 
+pub fn guard_routes(log: &Logger) -> Box<dyn Send> {
+    Box::new(ipconfig::RouteGuard::start(log))
+}
+
 pub fn open_client(_mac: [u8; 6], log: &Logger) -> io::Result<Box<dyn L2Port>> {
     // The Neo adapter's MAC is fixed in the registry at install time.
     Ok(Box::new(neo::open(log)?))

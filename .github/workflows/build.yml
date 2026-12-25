@@ -53,6 +53,7 @@ jobs:
       - name: Build and package
         run: |
           cargo build --release --locked --target ${{ matrix.target }}
+          (cd drivers && sha256sum --check --strict SHA256SUMS)
           ./package-windows.sh ${{ matrix.arch }} target/${{ matrix.target }}/release/easyether.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -64,12 +65,20 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
+      # Before the release exists, so a failure here leaves nothing half published.
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
       - name: Create the release as a draft with the packages, then publish it
         env:
           GH_TOKEN: ${{ github.token }}

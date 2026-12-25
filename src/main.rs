@@ -26,6 +26,8 @@ Usage:
   easyether --cli server <adapter> [port] [--insecure]
                                              share an adapter (prints the password)
   easyether --cli client <host> [port] (--password <8 chars> | --insecure) [--ip <addr>/<prefix>]
+                                             the password can come from EASYETHER_PASSWORD instead,
+                                             which keeps it out of the process list
 
 Reverse (the client shares its adapter and the server uses it; the server still waits,
 e.g. it has the public address and the sharing computer is behind NAT):
@@ -335,10 +337,17 @@ fn cli(args: &[String]) -> i32 {
                     static_ipv4,
                 },
             };
+            let env_password = std::env::var("EASYETHER_PASSWORD").ok().filter(|_| secure);
             let handle = match (role == "client").then(|| args[1].clone()) {
                 Some(host) => {
+                    // Unlike an argument, the variable does not show in the process list.
+                    if password.is_empty() {
+                        password = env_password.unwrap_or_default();
+                    }
                     if secure && secure::normalize_password(&password).len() != secure::PASSWORD_LEN {
-                        eprintln!("--password <8 chars> (as shown by the server) or --insecure is required");
+                        eprintln!(
+                            "--password <8 chars> (as shown by the server; or EASYETHER_PASSWORD) or --insecure is required"
+                        );
                         return 2;
                     }
                     let cfg = tunnel::ClientConfig {
@@ -351,9 +360,16 @@ fn cli(args: &[String]) -> i32 {
                     tunnel::start_client(cfg, logger)
                 }
                 None => {
-                    let password = std::env::var("EASYETHER_PASSWORD")
-                        .map(|p| secure::normalize_password(&p))
-                        .unwrap_or_else(|_| secure::generate_password());
+                    let password = match env_password {
+                        Some(p) => secure::normalize_password(&p),
+                        None => secure::generate_password(),
+                    };
+                    if secure && password.is_empty() {
+                        eprintln!(
+                            "EASYETHER_PASSWORD is empty: set a password, unset it to have one generated, or use --insecure"
+                        );
+                        return 2;
+                    }
                     if secure {
                         println!("Password: {}", secure::display_password(&password));
                     }

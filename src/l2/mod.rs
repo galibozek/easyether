@@ -15,6 +15,8 @@ use crate::log::Logger;
 pub mod exchange;
 #[cfg(any(windows, test))]
 pub mod fwrule;
+#[cfg(any(windows, test))]
+pub mod routes;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -233,6 +235,18 @@ pub fn prefer_local_networks(log: &Logger) {
     let _ = log;
 }
 
+/// Windows: removes routes the remote network sets on the client's virtual adapter
+/// (`routes::is_foreign`) for as long as the returned guard lives. Linux never accepts them.
+pub fn guard_routes(log: &Logger) -> Box<dyn Send> {
+    #[cfg(windows)]
+    return windows::guard_routes(log);
+    #[cfg(not(windows))]
+    {
+        let _ = log;
+        Box::new(())
+    }
+}
+
 /// Optional static IPv4 on the client's virtual adapter. Dropping the guard removes it.
 /// `link_local_first`: as in `start_dhcp`, for a static 169.254.x.x address.
 pub fn apply_static_ipv4(
@@ -355,12 +369,16 @@ pub fn run_privileged_helper() -> i32 {
     linux::helper::run()
 }
 
-/// Platform preparation before listening on `port` (Windows: firewall rule).
-pub fn prepare_listen(port: u16, log: &Logger) {
+/// Platform preparation before listening on `port` (Windows: firewall rule), undone when the
+/// returned guard is dropped.
+pub fn prepare_listen(port: u16, log: &Logger) -> Box<dyn Send> {
     #[cfg(windows)]
-    windows::firewall::allow_inbound(port, log);
+    return Box::new(windows::firewall::allow_inbound(port, log));
     #[cfg(not(windows))]
-    let _ = (port, log);
+    {
+        let _ = (port, log);
+        Box::new(())
+    }
 }
 
 /// Name of the client's virtual adapter as the OS shows it.

@@ -33,7 +33,9 @@ Typical use: a car in the workshop, a diagnostic laptop at home or in another br
 - **Never hijacks your routing**: the client adapter's routes always lose against local
   networks (Windows: interface metric 9000 and, where supported, default routes ignored; Linux:
   no gateway, metric 9000), so a gateway on the remote network cannot pull your own traffic
-  into the tunnel.
+  into the tunnel. Routes a DHCP server or an IPv6 router advertisement on the remote network
+  hands out are not taken either (Linux: never accepted; Windows: router discovery off on the
+  adapter, and such routes are removed as they appear).
 - **Live status**: throughput per direction and latency through the tunnel on the tabs (the
   active side's tab widens to fit them), detailed log with copy/clear.
 - **IPv4 and IPv6**: the server listens on both; the client accepts host names and IPv4/IPv6
@@ -143,10 +145,14 @@ are. On Linux, sharing a bridge interface lifts this limitation.
   10-minute block after 5 wrong passwords from one IP, rate-limited logging of probes.
 - A connected client is never displaced by a newcomer who knows the password; only a session whose
   peer has been silent for the dead-link timeout can be replaced. The one exception is the same
-  client reconnecting: it proves this with a random id sent inside TLS after the password check,
-  so nobody else can use it.
+  client reconnecting: it proves this with a random id sent inside TLS, which the server only
+  looks at once the password is proven, so it is of no use to anyone without the password.
 - *Insecure* mode (both sides must enable it) sends plain TCP: anyone who can reach the port can
   join the shared network. Use it only on trusted LANs.
+- The virtual adapter puts your computer on the remote network like a cable would: devices there
+  can reach whatever your computer offers on all its adapters (file sharing, SSH, ...). Windows
+  treats it as a public network and its firewall blocks most of that; on Linux check that your
+  firewall covers `eeth0` if the remote network is not trusted.
 
 ## Command line
 
@@ -160,7 +166,10 @@ easyether --cli client <host> [port] --share <adapter> --password <8 chars> [--i
 easyether --install-drivers | --uninstall-drivers          # Windows (also drivers\*.bat)
 ```
 
-`EASYETHER_PASSWORD` sets the server password instead of generating one. Ctrl-C stops gracefully.
+`EASYETHER_PASSWORD` sets the server password instead of generating one (it must not be empty;
+the client only accepts 8 characters from `0-9a-z`), and on the client it replaces `--password`,
+which keeps the password out of the process list. It is ignored with `--insecure`. Ctrl-C stops
+gracefully.
 
 `--link-log` (with the GUI, `easyether --link-log`, or with `--cli`) writes the link's state to
 the log every 30 s: frames and bytes each way, latency, the longest write to the peer and stalls.
@@ -185,8 +194,11 @@ rustup target add x86_64-pc-windows-gnu i686-pc-windows-gnu
 ./package-windows.sh x86
 ```
 
-`.github/workflows/ci.yml` checks pull requests (fmt, clippy, tests); `.github/workflows/build.yml`
-builds the three packages when a GitHub release is published and attaches them to it.
+`.github/workflows/ci.yml` checks pull requests (fmt, clippy, tests, the bundled drivers against
+`drivers/SHA256SUMS`, dependencies against the RustSec advisory database);
+`.github/workflows/build.yml` builds the three packages when a version tag is pushed and attaches
+them to the release together with `SHA256SUMS` and a build provenance attestation
+(`gh attestation verify <file> --repo galibozek/easyether`).
 
 ### Repository layout
 
