@@ -24,7 +24,8 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 
 fn render(svg: &[u8], size: u32) -> resvg::tiny_skia::Pixmap {
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).expect("valid logo.svg");
+    let tree =
+        usvg::Tree::from_data(svg, &usvg::Options::default(), &usvg::Resolvers::default()).expect("valid logo.svg");
     let mut pixmap = tiny_skia::Pixmap::new(size, size).unwrap();
     let scale = size as f32 / tree.size().width();
     resvg::render(
