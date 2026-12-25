@@ -2,8 +2,7 @@
 //! connections. We run as administrator, so we add a rule for our own executable, then check
 //! the firewall's configuration for the cases where that rule exists but does not help: a block
 //! rule (block wins over allow), a profile set to block all incoming connections, or group
-//! policy ignoring local rules. The rule is removed again when listening ends, so nothing
-//! stays open for the program's path while it does not listen. The block rule Windows leaves behind when "Cancel" was clicked
+//! policy ignoring local rules. The rule is removed again when listening ends. The block rule Windows leaves behind when "Cancel" was clicked
 //! in its firewall prompt for our program is removed; other block rules are only reported.
 
 use std::io;
@@ -27,8 +26,7 @@ const PROFILES: [(&str, &str, &str); 3] = [
     ("Public", "PublicProfile", "PublicProfile"),
 ];
 
-/// Removes the inbound rule when dropped (when listening ends). After a crash the rule stays
-/// until the next start, which replaces it.
+/// Removes the inbound rule when dropped.
 pub struct InboundRule;
 
 impl Drop for InboundRule {
@@ -38,8 +36,7 @@ impl Drop for InboundRule {
 }
 
 /// Makes sure an inbound TCP rule for this executable and `port` exists (replacing an older one)
-/// and logs whether clients can actually get through. The rule lives as long as the returned
-/// guard; `None` when it could not be added.
+/// and logs whether clients can actually get through. `None` when it could not be added.
 pub fn allow_inbound(port: u16, log: &Logger) -> Option<InboundRule> {
     let exe = match std::env::current_exe() {
         Ok(p) => p,

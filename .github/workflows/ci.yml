@@ -26,8 +26,6 @@ jobs:
           components: clippy, rustfmt
           target: x86_64-pc-windows-gnu, i686-pc-windows-gnu
           mingw: "true"
-      # The driver packages are binaries in the repository: any change to them must be deliberate
-      # (update drivers/SHA256SUMS in the same commit).
       - name: Bundled drivers unchanged
         run: cd drivers && sha256sum --check --strict SHA256SUMS
       - name: Format
@@ -41,8 +39,7 @@ jobs:
           cargo build --locked --target x86_64-pc-windows-gnu
           cargo build --locked --target i686-pc-windows-gnu
 
-  # Known vulnerabilities in the dependencies (RustSec advisory database). A job of its own, so
-  # a new advisory shows as such and not as a failed build.
+  # A job of its own, so a new advisory does not show as a failed build.
   audit:
     runs-on: ubuntu-26.04
     steps:

@@ -337,13 +337,10 @@ fn cli(args: &[String]) -> i32 {
                     static_ipv4,
                 },
             };
-            // The environment variable is only looked at in Secure mode; `--insecure` has no
-            // password at all.
             let env_password = std::env::var("EASYETHER_PASSWORD").ok().filter(|_| secure);
             let handle = match (role == "client").then(|| args[1].clone()) {
                 Some(host) => {
-                    // Arguments show in the process list (ps, /proc/<pid>/cmdline) to every
-                    // local user; the variable does not.
+                    // Unlike an argument, the variable does not show in the process list.
                     if password.is_empty() {
                         password = env_password.unwrap_or_default();
                     }
@@ -367,7 +364,6 @@ fn cli(args: &[String]) -> i32 {
                         Some(p) => secure::normalize_password(&p),
                         None => secure::generate_password(),
                     };
-                    // An empty one would be Secure mode in name only: anyone could connect.
                     if secure && password.is_empty() {
                         eprintln!(
                             "EASYETHER_PASSWORD is empty: set a password, unset it to have one generated, or use --insecure"

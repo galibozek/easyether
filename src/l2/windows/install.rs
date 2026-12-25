@@ -29,9 +29,8 @@ pub fn drivers_dir() -> PathBuf {
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
         .unwrap_or_default();
     let dir = exe_dir.join("drivers");
-    // `cargo run` from the source tree, debug builds only: a release build must never install
-    // drivers from the build machine's path, which on the user's computer is a folder anyone
-    // may be able to create.
+    // For `cargo run`. Not in release builds: on the user's computer that path is a folder
+    // anyone may be able to create.
     #[cfg(debug_assertions)]
     if !dir.exists() {
         return PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("drivers");
@@ -55,9 +54,7 @@ fn check_arch() -> io::Result<()> {
 }
 
 /// Full path of a Windows tool. We run elevated from a user-writable folder, so never let
-/// the process search that folder or PATH for `netcfg.exe` & co. The system directory is
-/// asked from Windows, not taken from the environment (`SystemRoot`), which whoever started
-/// the program controls.
+/// the process search that folder or PATH for `netcfg.exe` & co., nor trust `SystemRoot`.
 pub fn system_tool(name: &str) -> PathBuf {
     use std::os::windows::ffi::OsStringExt;
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;

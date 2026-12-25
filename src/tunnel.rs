@@ -241,7 +241,7 @@ impl Device {
 /// configuration is removed while the adapter still exists.
 struct OpenDevice {
     virt: Option<VirtualSetup>,
-    /// Keeps the remote network's routes off the virtual adapter (see `l2::guard_routes`).
+    /// See `l2::guard_routes`.
     _routes: Option<Box<dyn Send>>,
     port: Arc<ResilientPort>,
 }
@@ -948,7 +948,7 @@ fn server_main(
     // its local address, so the tunnel's priority cannot take it over.
     let device = cfg.device.open(log, false, true)?;
     let identity = ServerIdentity::generate()?;
-    // Held until listening ends (Windows: the firewall rule goes with it).
+    // Windows: the firewall rule goes when this is dropped.
     let _listening = l2::prepare_listen(cfg.port, log);
     let listener = listen_dual_stack(cfg.port)
         .map_err(|e| io::Error::new(e.kind(), format!("cannot listen on TCP port {}: {e}", cfg.port)))?;

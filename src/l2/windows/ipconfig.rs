@@ -144,10 +144,8 @@ fn current_ipv4(luid: u64) -> Vec<Ipv4Addr> {
 /// can win against Wi-Fi, and then even the tunnel's own connection to the server would be
 /// sent into the tunnel and the client could not reconnect. A fixed high metric makes every
 /// local route win; where Windows supports it, default routes on the adapter are also ignored
-/// outright. Router discovery is turned off as well, so router advertisements bring no IPv6
-/// routes or addresses at all (link-local IPv6 keeps working). None of this stops a route to
-/// a more specific prefix, which wins whatever the metric: see `RouteGuard`. Applied on every
-/// connect and after the adapter was reopened, since a restarted
+/// outright, and router discovery is turned off. More specific routes: see `RouteGuard`.
+/// Applied on every connect and after the adapter was reopened, since a restarted
 /// adapter loses it. Best effort.
 pub fn prefer_local_networks(log: &Logger) {
     let luid = match neo_luid() {
@@ -213,8 +211,8 @@ fn set_metric(luid: NET_LUID_LH, family: u16, metric: u32, log: &Logger) -> Opti
         }
         return Some(false);
     }
-    // Separate calls: the metric must not depend on these, nor one of them on the other
-    // (older Windows versions reject DisableDefaultRoutes).
+    // Separate calls: older Windows versions reject DisableDefaultRoutes, and neither the
+    // metric nor router discovery must depend on it.
     row.RouterDiscoveryBehavior = RouterDiscoveryDisabled;
     // SAFETY: as above.
     let r = unsafe { ffi::SetIpInterfaceEntry(&mut row) };
@@ -230,7 +228,6 @@ fn set_metric(luid: NET_LUID_LH, family: u16, metric: u32, log: &Logger) -> Opti
     Some(true)
 }
 
-/// The address in a `SOCKADDR_INET`; `None` for a family that is neither IPv4 nor IPv6.
 fn inet_addr(a: &SOCKADDR_INET) -> Option<IpAddr> {
     // SAFETY: every variant starts with the family, which says which one is valid; both
     // address variants are plain bytes.
@@ -246,13 +243,12 @@ fn inet_addr(a: &SOCKADDR_INET) -> Option<IpAddr> {
 /// How often the routes are checked even without a change notification.
 const ROUTE_SWEEP: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Removes routes the remote network puts on the Neo adapter (`routes::is_foreign`) for as
-/// long as it lives: at once when Windows reports a route change, and every `ROUTE_SWEEP` in
-/// case a notification is missed or could not be registered.
+/// Removes routes the remote network puts on the Neo adapter (`routes::is_foreign`) while it
+/// lives: when Windows reports a route change, and every `ROUTE_SWEEP` in case that fails.
 pub struct RouteGuard {
-    /// From NotifyRouteChange2; null when registering failed.
+    /// Null when registering failed.
     notification: ffi::HANDLE,
-    /// The callback's context: a sender that wakes the sweeping thread.
+    /// The callback's context.
     wake: *mut std::sync::mpsc::Sender<()>,
     /// Dropping it (after `wake`) ends the sweeping thread.
     _stop: std::sync::mpsc::Sender<()>,
@@ -261,7 +257,6 @@ pub struct RouteGuard {
 // SAFETY: the handle may be used from any thread, and `wake` is only freed, once, in `drop`.
 unsafe impl Send for RouteGuard {}
 
-/// Called by Windows on one of its own threads for every route change.
 unsafe extern "system" fn on_route_change(
     context: *const core::ffi::c_void,
     _row: *const ffi::MIB_IPFORWARD_ROW2,
@@ -281,7 +276,7 @@ impl RouteGuard {
         // SAFETY: the callback and its context stay valid until `drop` cancels the notification.
         let r = unsafe { ffi::NotifyRouteChange2(AF_UNSPEC, Some(on_route_change), wake.cast(), 0, &mut notification) };
         if r != 0 {
-            // The periodic sweep still does the work, just not at once.
+            // The periodic sweep still does the work.
             notification = std::ptr::null_mut();
         }
         let log = log.clone();
@@ -294,7 +289,7 @@ impl RouteGuard {
                 if rx.recv_timeout(ROUTE_SWEEP) == Err(Disconnected) {
                     return;
                 }
-                // Several changes at once (and the ones our own removals cause): one sweep.
+                // One sweep for several changes (our own removals included).
                 while rx.try_recv().is_ok() {}
             }
         });
@@ -319,9 +314,8 @@ impl Drop for RouteGuard {
     }
 }
 
-/// One pass over the routing table: removes the foreign routes on the Neo adapter. `luid` is
-/// the adapter's, looked up once; `reported` holds the routes already logged, as a DHCP
-/// server hands the same ones out again at every lease renewal.
+/// Removes the foreign routes on the Neo adapter. `reported`: routes already logged (a DHCP
+/// server hands the same ones out again at every renewal).
 fn sweep_routes(luid: &mut Option<u64>, reported: &mut std::collections::HashSet<String>, log: &Logger) {
     if luid.is_none() {
         // SAFETY: Value covers the whole union.

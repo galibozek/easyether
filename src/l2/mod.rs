@@ -226,9 +226,8 @@ pub fn open_client(mac: [u8; 6], log: &Logger) -> io::Result<ResilientPort> {
 /// Makes the client's virtual adapter lose against every local network when routes compete
 /// (Windows: interface metric 9000, default routes ignored where supported), so a gateway or
 /// route handed out by a DHCP server on the shared network cannot pull this computer's own
-/// traffic, the tunnel's connection included, into the tunnel; IPv6 router discovery is turned
-/// off on it too. Linux does the same through its dhcpcd options and when it creates the TAP
-/// device. Best effort; logs what it could not do. See also `guard_routes`.
+/// traffic, the tunnel's connection included, into the tunnel. Linux does the same through
+/// its dhcpcd options. Best effort; logs what it could not do.
 pub fn prefer_local_networks(log: &Logger) {
     #[cfg(windows)]
     windows::prefer_local_networks(log);
@@ -236,11 +235,8 @@ pub fn prefer_local_networks(log: &Logger) {
     let _ = log;
 }
 
-/// Windows: keeps routes from the remote network off the client's virtual adapter for as long
-/// as the returned guard lives. A route to a more specific prefix wins whatever the adapter's
-/// metric (`prefer_local_networks`), and Windows' DHCP client takes such routes from the DHCP
-/// server (see `routes::is_foreign`), so they are removed as they appear. Nothing to do on
-/// Linux, where they are never accepted.
+/// Windows: removes routes the remote network sets on the client's virtual adapter
+/// (`routes::is_foreign`) for as long as the returned guard lives. Linux never accepts them.
 pub fn guard_routes(log: &Logger) -> Box<dyn Send> {
     #[cfg(windows)]
     return windows::guard_routes(log);

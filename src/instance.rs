@@ -55,7 +55,7 @@ pub fn acquire() -> io::Result<Option<Lock>> {
         .write(true)
         .create(true)
         .truncate(false)
-        // The temp dir is shared: never follow a link another user put where our file goes.
+        // The temp dir is shared with other users.
         .custom_flags(libc::O_NOFOLLOW)
         .open(&path)?;
     // SAFETY: plain flock(2) on our own open descriptor; the lock goes with the file.
