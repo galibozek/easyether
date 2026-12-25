@@ -27,7 +27,7 @@ runs:
       run: echo "key=easyether-$(printf '%s' "$TARGETS" | tr ', ' '__' | tr -s '_')" >> "$GITHUB_OUTPUT"
     # Includes a cargo registry + target/ cache. One shared key per target set, so the release
     # build (tags) reuses the cache that ci.yml keeps warm on main.
-    - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+    - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
       with:
         toolchain: stable
         target: ${{ inputs.target }}
